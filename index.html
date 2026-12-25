@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
+<title>3D viewer</title><link rel="icon" href="data:,">
+<style>
+  :root { --bg:#f5f3ee; --ink:#23201b; --mute:#6f675b; --line:#d9d3c7; --acc:#a8482a; }
+  * { box-sizing:border-box; } body { margin:0; min-height:100vh; display:grid; place-items:center; background:#cfd7e0; color:var(--ink); font:16px/1.45 system-ui, sans-serif; }
+  form { width:min(400px, calc(100vw - 32px)); padding:24px; border-radius:12px; background:var(--bg); box-shadow:0 6px 30px rgba(0,0,0,.2); }
+  h1 { margin:0 0 4px; font-size:20px; } p { margin:0 0 14px; color:var(--mute); } label { display:block; margin-bottom:5px; font-weight:600; }
+  input[type=password], input[type=text] { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); font:inherit; }
+  .see { display:flex; gap:7px; align-items:center; margin:9px 0 16px; font-weight:400; } .see input { margin:0; }
+  button { width:100%; padding:11px; border:0; border-radius:8px; background:var(--ink); color:#fff; font:inherit; font-weight:600; cursor:pointer; } button:disabled { opacity:.6; cursor:default; }
+  #say { min-height:1.45em; margin:12px 0 0; color:var(--acc); } [hidden] { display:none !important; }
+</style></head><body>
+<form id="gate" hidden>
+  <h1>3D viewer</h1><p>Type the passphrase you were given. This device then remembers it.</p>
+  <label for="phrase">Passphrase</label><input id="phrase" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+  <label class="see"><input type="checkbox" id="see"> Show what I type</label>
+  <button id="go">Open</button><div id="say" role="alert"></div>
+</form>
+<noscript>This page needs JavaScript.</noscript>
+<script src="vault.js"></script>
+<script>
+(async () => {
+  const $ = (id) => document.getElementById(id), HOME = new URL('.', location.href).href, say = (t) => { $('say').textContent = t; };
+  const show = (t = '') => { $('gate').hidden = false; say(t); $('phrase').focus(); };
+  if (!('serviceWorker' in navigator) || !window.DecompressionStream || !crypto.subtle) { show('This browser cannot open the viewer: it is too old, or a private window that blocks what the viewer needs. Try a current Chrome, Edge, Safari or Firefox in a normal window.'); $('go').disabled = true; return; }
+  const get = async (f, o) => { const r = await fetch(HOME + f, o); if (!r.ok) throw new Error('net'); return r; }, OFF = 'The site cannot be reached. Check the connection and try again.';
+  let site, list; const fetchSite = async () => { site = await (await get('site.json?' + Date.now(), { cache: 'no-store' })).json(); list = await (await get('files/' + site.list)).arrayBuffer(); };
+  const fits = (key) => Vault.read(key, site.list, new Response(list).body).then(() => true, () => false);
+  const enter = async (key) => {
+    await Vault.remember(HOME, key); await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+    const { active } = await navigator.serviceWorker.ready; active.postMessage('fresh'); location.replace('app/' + location.search);      // ?model, ?variant, ?tour: for the viewer
+  };
+  let old = null; try { old = await Vault.recall(HOME); } catch { /* nothing kept */ }
+  try { await fetchSite(); } catch { site = null; }
+  if (old && site) { if (await fits(old)) { try { await enter(old); return; } catch { /* asked again */ } } else await Vault.forget(HOME).catch(() => {}); }
+  show(!site ? OFF : old ? 'The passphrase has changed. Type the new one.' : '');
+  $('see').onchange = () => { $('phrase').type = $('see').checked ? 'text' : 'password'; };
+  $('gate').onsubmit = async (e) => {
+    e.preventDefault(); $('go').disabled = true; $('go').textContent = 'Opening…'; say('');
+    try {
+      await fetchSite(); const key = await Vault.master($('phrase').value, site.salt, site.rounds);
+      if (await fits(key)) { await enter(key); return; }
+      say('That is not the passphrase.'); $('phrase').select();
+    } catch (x) { say(x.message === 'net' || x instanceof TypeError ? OFF : 'This browser did not allow it. Private windows often block what the viewer needs.'); }
+    $('go').disabled = false; $('go').textContent = 'Open';
+  };
+})();
+</script></body></html>
